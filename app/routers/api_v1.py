@@ -12,7 +12,9 @@ URL 约定：
 
 import csv
 import io
+from datetime import date, datetime
 from sqlite3 import Connection
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
@@ -288,6 +290,70 @@ def downloads_trend(
             "series": crud.downloads.trend_series(conn, days=days),
         },
     )
+    return ok(data)
+
+
+def _timeseries_payload(conn: Connection, requested_until: str, days: int) -> dict:
+    """运行时曲线：按请求截止日取 asOf，跨渠道累计 + 渠道最新值。"""
+    as_of = crud.downloads.latest_date(conn, requested_until)
+    current = crud.downloads.latest_date(conn)
+    latest = (
+        crud.downloads.latest_by_source(conn, as_of)
+        if as_of and as_of != current
+        else crud.downloads.latest_by_source(conn)
+    ) if as_of else []
+    total = sum(int(item["downloads"] or 0) for item in latest)
+    points = crud.downloads.total_series(conn, days=days, until=as_of) if as_of else []
+    if total:
+        if points and points[-1]["date"] == as_of:
+            points[-1] = {"date": as_of, "cumulative": total}
+        elif not points or points[-1]["date"] != as_of:
+            points.append({"date": as_of, "cumulative": total})
+    return {
+        "schemaVersion": 1,
+        "timezone": settings.TIMEZONE,
+        "requestedUntil": requested_until,
+        "asOf": as_of,
+        "stale": as_of is None or as_of < requested_until,
+        "trends": [
+            {
+                "id": settings.SITE_ID,
+                "name": settings.SITE_NAME,
+                "total": total,
+                "points": points,
+                "latest": [
+                    {"source": item["source"], "downloads": int(item["downloads"] or 0)}
+                    for item in latest
+                ],
+            }
+        ],
+    }
+
+
+@router.get("/downloads/timeseries", tags=["downloads"])
+def downloads_timeseries(
+    response: Response,
+    until: date | None = Query(
+        default=None,
+        description="截止日期 YYYY-MM-DD；默认站点时区的今天",
+    ),
+    days: int = Query(default=90, ge=1, le=3650),
+    conn: Connection = Depends(get_db),
+):
+    """运行时下载曲线：完整元数据 + 跨渠道累计 points + 渠道 latest。
+
+    前端只需用 points 画图、asOf 显示数据日期、stale 显示“尚未更新”。
+    """
+    now = datetime.now(ZoneInfo(settings.TIMEZONE))
+    requested_until = (until or now.date()).isoformat()
+    payload = cached(
+        _cache_key("downloads.timeseries", requested_until, days),
+        CACHE_TTL,
+        lambda: _timeseries_payload(conn, requested_until, days),
+    )
+    data = dict(payload)
+    data["generatedAt"] = now.isoformat(timespec="seconds")
+    response.headers["Cache-Control"] = "public, max-age=30"
     return ok(data)
 
 

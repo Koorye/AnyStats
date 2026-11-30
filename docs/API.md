@@ -204,6 +204,45 @@ Base URL：`/api/v1`（页面为 `/`、`/submit`、`/dashboard`、`/docs`）。
 
 各渠道每日累计趋势 + 最新值。
 
+### GET /api/v1/downloads/timeseries?until=YYYY-MM-DD&days=90
+
+运行时下载曲线。后端决定日期口径，前端只画 `points`、显示 `asOf`、按 `stale` 提示未更新。
+
+- `until`：请求截止日，默认站点时区今天
+- `days`：窗口天数，默认 90（含截止日）
+- `asOf`：数据库里 ≤ `until` 的最近有数据日期
+- `stale`：`asOf` 早于 `requestedUntil` 或完全没有数据时为 `true`
+- `generatedAt`：本次响应的生成时间（带时区偏移）
+
+```json
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-11-30T14:55:00+08:00",
+  "timezone": "Asia/Shanghai",
+  "requestedUntil": "2026-11-30",
+  "asOf": "2026-11-29",
+  "stale": true,
+  "trends": [
+    {
+      "id": "robocoin",
+      "name": "RoboCOIN",
+      "total": 99291408,
+      "points": [
+        {"date": "2026-09-01", "cumulative": 45454404},
+        {"date": "2026-11-29", "cumulative": 99291408}
+      ],
+      "latest": [
+        {"source": "huggingface", "downloads": 7048161},
+        {"source": "modelscope", "downloads": 92243247}
+      ]
+    }
+  ]
+}
+```
+
+`total` 等于 `latest` 各渠道之和；`points` 是跨渠道累计曲线，最后一点与 `total` 对齐。
+响应默认缓存 30 秒；需要跨域的前端来源必须加入 `server.cors_origins`。
+
 ### GET /api/v1/downloads/{source}/{repo_id}
 
 单仓库详情：最新快照 + 每日历史（`days` 默认 30）。

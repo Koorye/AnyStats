@@ -142,6 +142,9 @@ cp config.example.yaml config.yaml
 
 ```yaml
 site:
+  id: "anystats"                   # 运行时曲线 / 元数据里的项目标识
+  name: "AnyStats"                 # 运行时曲线展示名
+  timezone: "Asia/Shanghai"        # asOf / requestedUntil / generatedAt 的时区
   title: "AnyStats"                # 站点名（面板 / 表单 / API 文档）
   subtitle: "开源项目数据统计"
   description: "..."               # 首页与表单说明
@@ -153,7 +156,7 @@ site:
 server:
   host: "0.0.0.0"
   port: 8100
-  cors_origins: "*"                # 生产建议收敛为具体域名
+  cors_origins: "*"                # 运行时 fetch 的前端来源，如 "https://koorye.github.io"
   trust_proxy: false               # 反向代理后置 true（仅用于提交限频）
 
 database:
@@ -307,6 +310,7 @@ sources:
 | GET | `/api/v1/downloads/sources` | 公开 | 各渠道仓库数、累计下载与更新时间 |
 | GET | `/api/v1/downloads/summary` | 公开 | 全站下载总览 |
 | GET | `/api/v1/downloads/trend` | 公开 | 各渠道每日累计下载趋势 |
+| GET | `/api/v1/downloads/timeseries` | 公开 | 运行时下载曲线（元数据 + asOf/stale） |
 | GET | `/api/v1/downloads/{source}/{repo_id}` | 公开 | 单仓库最新值 + 每日历史 |
 | GET | `/api/v1/downloads/metrics` | 管理员 | 原始下载快照 |
 | GET | `/api/v1/downloads/metrics/{id}` | 管理员 | 单条原始快照 |

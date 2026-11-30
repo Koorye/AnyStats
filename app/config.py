@@ -7,8 +7,10 @@ config.example.yaml）；所有字段都能用环境变量覆盖，方便 Docker
 
 import copy
 import os
+import re
 from pathlib import Path
 from typing import Any, Optional
+from zoneinfo import ZoneInfo
 
 import yaml
 
@@ -44,6 +46,10 @@ def _as_list(value: Any) -> list:
     return list(value)
 
 
+def _slug(value: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", value.lower()).strip("-") or "project"
+
+
 class Settings:
     """config.yaml 的运行时视图（纯属性，便于测试 monkeypatch）。"""
 
@@ -68,9 +74,19 @@ class Settings:
 
         # ---------- 站点 ----------
         self.SITE_TITLE = str(_env("ANYSTATS_TITLE", site.get("title", "AnyStats")))
+        self.SITE_NAME = str(
+            site.get("name")
+            or re.sub(r"\s+Stats$", "", self.SITE_TITLE, flags=re.IGNORECASE).strip()
+        )
+        self.SITE_ID = str(site.get("id") or _slug(self.SITE_NAME))
         self.SITE_SUBTITLE = str(site.get("subtitle", "开源项目数据统计"))
         self.SITE_DESCRIPTION = str(site.get("description", ""))
         self.PROJECT_VERSION = str(site.get("project_version", "1.0.0"))
+        self.TIMEZONE = str(_env("ANYSTATS_TIMEZONE", site.get("timezone", "Asia/Shanghai")))
+        try:
+            ZoneInfo(self.TIMEZONE)
+        except Exception:
+            raise ValueError(f"无效的 site.timezone：{self.TIMEZONE!r}") from None
         self.ADMIN_TOKEN = str(_env("ANYSTATS_ADMIN_TOKEN", site.get("admin_token", "change-me")))
         self.FOOTER = str(site.get("footer", ""))
         self.DASHBOARD_AUTH = _as_bool(_env("ANYSTATS_DASHBOARD_AUTH", site.get("dashboard_auth")), False)
@@ -188,11 +204,14 @@ class Settings:
     def public_info(self) -> dict:
         """给前端的安全配置（不含令牌）。"""
         return {
+            "id": self.SITE_ID,
+            "name": self.SITE_NAME,
             "title": self.SITE_TITLE,
             "subtitle": self.SITE_SUBTITLE,
             "description": self.SITE_DESCRIPTION,
             "version": self.PROJECT_VERSION,
             "footer": self.FOOTER,
+            "timezone": self.TIMEZONE,
             "dashboard_auth": self.DASHBOARD_AUTH,
             "sources": {
                 name: {

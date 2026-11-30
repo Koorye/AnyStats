@@ -183,6 +183,62 @@ def test_unified_github_endpoints(client, monkeypatch):
     assert snapshots["items"][0]["stars"] == 12
 
 
+def test_download_timeseries_contract(client):
+    conn = connect()
+    downloads.insert_metric(
+        conn, source="huggingface", repo_id="org/a", downloads=100,
+        fetched_at="2026-01-01T00:00:00Z",
+    )
+    downloads.insert_metric(
+        conn, source="huggingface", repo_id="org/a", downloads=120,
+        fetched_at="2026-01-02T00:00:00Z",
+    )
+    downloads.insert_metric(
+        conn, source="modelscope", repo_id="org/a", downloads=50,
+        fetched_at="2026-01-02T00:00:00Z",
+    )
+
+    data = client.get(
+        "/api/v1/downloads/timeseries?until=2026-01-02&days=10"
+    ).json()["data"]
+    assert data["schemaVersion"] == 1
+    assert data["timezone"] == config.settings.TIMEZONE
+    assert data["requestedUntil"] == "2026-01-02"
+    assert data["asOf"] == "2026-01-02"
+    assert data["stale"] is False
+    assert data["generatedAt"].endswith(("+08:00", "+00:00"))
+    trend = data["trends"][0]
+    assert trend["id"] == config.settings.SITE_ID
+    assert trend["name"] == config.settings.SITE_NAME
+    assert trend["total"] == 170
+    assert trend["points"] == [
+        {"date": "2026-01-01", "cumulative": 100},
+        {"date": "2026-01-02", "cumulative": 170},
+    ]
+    assert {item["source"]: item["downloads"] for item in trend["latest"]} == {
+        "huggingface": 120, "modelscope": 50,
+    }
+
+    stale = client.get(
+        "/api/v1/downloads/timeseries?until=2026-01-03&days=10"
+    ).json()["data"]
+    assert stale["asOf"] == "2026-01-02"
+    assert stale["requestedUntil"] == "2026-01-03"
+    assert stale["stale"] is True
+
+    cors = client.options(
+        "/api/v1/downloads/timeseries",
+        headers={
+            "Origin": "https://koorye.github.io",
+            "Access-Control-Request-Method": "GET",
+        },
+    )
+    assert cors.status_code == 200
+    assert cors.headers.get("access-control-allow-origin") in {
+        "*", "https://koorye.github.io",
+    }
+
+
 def test_map_country_and_org_tree(client):
     post(client)
     post(client, name="Alice", email="alice@x.cn", country="US",

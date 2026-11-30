@@ -7,6 +7,10 @@
 
 site:
   title: "AnyStats"
+  # 运行时曲线等接口使用的项目标识与展示名；省略时由 title 推导
+  id: "anystats"
+  name: "AnyStats"
+  timezone: "Asia/Shanghai"
   subtitle: "开源项目数据统计"
   description: "登记使用情况，自动汇总 HuggingFace / ModelScope 下载量、论文引用与 GitHub 数据。"
   project_version: "1.0.0"
@@ -20,6 +24,7 @@ server:
   host: "0.0.0.0"
   port: 8100
   # 逗号分隔的允许来源；"*" 表示不限制
+  # 运行时 fetch 的前端必须列在这里，例如 https://koorye.github.io
   cors_origins: "*"
   # 部署在 nginx 等反向代理后置 true，取 X-Forwarded-For 作客户端 IP（仅用于提交限频）
   trust_proxy: false

@@ -104,8 +104,41 @@ def list_sources(conn: Connection, sources: dict) -> list[dict]:
     return sorted(items.values(), key=lambda x: (x["source"], x["repo_id"]))
 
 
-def latest_by_source(conn: Connection) -> list[dict]:
-    """各渠道最新累计下载量（同渠道多仓库求和）。"""
+def latest_date(conn: Connection, until: Optional[str] = None) -> Optional[str]:
+    """最近有下载快照的日期；until 用于取历史某天之前的最新日期。"""
+    if until:
+        row = conn.execute(
+            "SELECT MAX(substr(fetched_at, 1, 10)) FROM download_metrics "
+            "WHERE substr(fetched_at, 1, 10) <= ?",
+            (until,),
+        ).fetchone()
+    else:
+        row = conn.execute(
+            "SELECT MAX(substr(fetched_at, 1, 10)) FROM download_metrics"
+        ).fetchone()
+    return row[0] if row and row[0] else None
+
+
+def latest_by_source(conn: Connection, until: Optional[str] = None) -> list[dict]:
+    """各渠道累计下载量（同渠道多仓库求和）。
+
+    until 为空取当前最新；传入日期则取该日期及之前每个仓库的最后一条快照。
+    """
+    if until:
+        rows = conn.execute(
+            """SELECT source, SUM(downloads) AS downloads FROM (
+                   SELECT source, repo_id, downloads,
+                          ROW_NUMBER() OVER (
+                              PARTITION BY source, repo_id ORDER BY id DESC
+                          ) AS rn
+                   FROM download_metrics
+                   WHERE substr(fetched_at, 1, 10) <= ?
+               ) WHERE rn = 1 GROUP BY source ORDER BY source""",
+            (until,),
+        ).fetchall()
+        return [{"source": row["source"], "downloads": int(row["downloads"] or 0)}
+                for row in rows]
+
     totals: dict[str, int] = {}
     for (_source, _repo), snap in latest_per_repo(conn).items():
         source = snap["source"]
@@ -248,13 +281,19 @@ def get_metric(conn: Connection, metric_id: int) -> Optional[dict]:
     return dict(row) if row else None
 
 
-def trend_series(conn: Connection, days: int = 30) -> dict[str, list[dict]]:
-    """每日每仓取最后一条快照（同日多次采集不重复计入），再按渠道逐日汇总。"""
-    since = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d")
+def trend_series(conn: Connection, days: int = 30, until: Optional[str] = None) -> dict[str, list[dict]]:
+    """每日每仓取最后一条快照（同日多次采集不重复计入），再按渠道逐日汇总。
+
+    until 为空时截止今天；用于历史时点的可复现曲线。
+    """
+    end = until or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    end_date = datetime.strptime(end, "%Y-%m-%d").date()
+    since = (end_date - timedelta(days=days - 1)).strftime("%Y-%m-%d")
     rows = conn.execute(
         "SELECT substr(fetched_at, 1, 10) AS day, source, repo_id, downloads "
-        "FROM download_metrics WHERE fetched_at >= ? ORDER BY id",
-        (since,),
+        "FROM download_metrics WHERE fetched_at >= ? AND substr(fetched_at, 1, 10) <= ? "
+        "ORDER BY id",
+        (since, end),
     ).fetchall()
     last_of_day: dict[tuple[str, str, str], int] = {}
     for row in rows:
@@ -268,6 +307,25 @@ def trend_series(conn: Connection, days: int = 30) -> dict[str, list[dict]]:
         source: [{"date": day, "downloads": value} for day, value in sorted(by_day.items())]
         for source, by_day in summed.items()
     }
+
+
+def total_series(conn: Connection, days: int = 90, until: Optional[str] = None) -> list[dict]:
+    """跨渠道累计曲线：每个渠道按日 carry-forward，再逐日求和。"""
+    series = trend_series(conn, days=days, until=until)
+    by_source = {
+        source: {row["date"]: row["downloads"] for row in rows}
+        for source, rows in series.items()
+    }
+    dates = sorted({day for mapping in by_source.values() for day in mapping})
+    state: dict[str, int] = {}
+    points: list[dict] = []
+    for day in dates:
+        for source, mapping in by_source.items():
+            if day in mapping:
+                state[source] = mapping[day]
+        if state:
+            points.append({"date": day, "cumulative": sum(state.values())})
+    return points
 
 
 def list_metrics(
