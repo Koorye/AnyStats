@@ -12,7 +12,8 @@ _TEMPLATE = """<!doctype html>
 <title>__TITLE__ · 统计面板</title>
 <meta name="description" content="__DESCRIPTION__">
 <style>
-  :root { --blue:#2456e6; --ink:#1f2733; --muted:#77808f; --line:#e6eaf2; --bg:#f4f6fa; }
+  :root { --blue:#2456e6; --ink:#1f2733; --muted:#77808f; --line:#e6eaf2; --bg:#f4f6fa;
+          --chart-h:320px; }
   * { box-sizing: border-box; }
   body { margin:0; background:var(--bg); color:var(--ink);
          font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; }
@@ -35,11 +36,10 @@ _TEMPLATE = """<!doctype html>
   section.block { margin-top:26px; }
   section.block > h2 { font-size:16px; margin:0 0 12px; }
   section.block > h2 a { font-size:12px; font-weight:400; color:var(--blue); text-decoration:none; margin-left:6px; }
-  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:14px; align-items:stretch; }
   .panel { background:#fff; border:1px solid var(--line); border-radius:10px; padding:14px 16px; margin-bottom:14px; }
   .panel h3 { font-size:13px; color:var(--muted); font-weight:600; margin:0 0 8px; }
-  .chart { width:100%; height:320px; }
-  .chart.tall { height:420px; }
+  .chart { width:100%; height:var(--chart-h); }
   .empty { color:var(--muted); font-size:13px; padding:24px 0; text-align:center; }
   table { width:100%; border-collapse:collapse; font-size:13px; }
   th { text-align:left; color:var(--muted); font-weight:600; border-bottom:1px solid var(--line);
@@ -131,8 +131,8 @@ _TEMPLATE = """<!doctype html>
   <section class="block" id="sec-community">
     <h2>使用登记分布</h2>
     <div class="grid2">
-      <div class="panel"><h3>世界地图（去重主体数）</h3><div id="ch-map" class="chart tall"></div></div>
-      <div class="panel"><h3>国家 / 地区 Top 10</h3><div id="ch-ctop" class="chart tall"></div></div>
+      <div class="panel"><h3>世界地图（去重主体数）</h3><div id="ch-map" class="chart"></div></div>
+      <div class="panel"><h3>国家 / 地区 Top 10</h3><div id="ch-ctop" class="chart"></div></div>
     </div>
     <div class="grid2">
       <div class="panel"><h3>月度登记趋势</h3><div id="ch-monthly" class="chart"></div></div>
@@ -281,7 +281,10 @@ function renderDownloads(data) {
         }).join(' | ')];
       }),
       hovertemplate: '%{customdata[0]}<br>总下载 %{x:,}<br>%{customdata[1]}<extra></extra>'
-    }], {margin: {l: 220, r: 24, t: 8, b: 42}, xaxis: {tickformat: ','}});
+    }], {margin: {l: 200, r: 20, t: 4, b: 30},
+         bargap: 0.28,
+         yaxis: {automargin: true, tickfont: {size: 10}},
+         xaxis: {tickformat: ','}});
   } else {
     document.getElementById('ch-topds').innerHTML = '<div class="empty">暂无数据</div>';
   }
