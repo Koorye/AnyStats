@@ -2,7 +2,7 @@
 
 from ..config import settings
 from ..database import connect
-from . import github, huggingface, modelscope, paper_insights, papers
+from . import github, huggingface, modelscope, paper_affiliations, paper_insights, papers
 from .base import log
 
 COLLECTORS = {
@@ -42,6 +42,16 @@ def run_once(conn=None, only: list[str] | None = None) -> dict:
             except Exception as exc:
                 log.exception("paper_insights 分析失败")
                 results["paper_insights"] = {"ok": False, "error": str(exc)[:500]}
+        # 论文单位/国家代码分析：优先使用 insights 的 markdown，否则抓 arXiv HTML
+        if (not only or "paper" in only) and settings.source_active("paper"):
+            cfg = (settings.SOURCES.get("paper") or {}).get("affiliations") or {}
+            if cfg.get("enabled", True):
+                try:
+                    count = paper_affiliations.collect(conn, cfg)
+                    results["paper_affiliations"] = {"ok": True, "count": count}
+                except Exception as exc:
+                    log.exception("paper_affiliations 分析失败")
+                    results["paper_affiliations"] = {"ok": False, "error": str(exc)[:500]}
     finally:
         if own_conn:
             conn.close()

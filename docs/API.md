@@ -281,11 +281,46 @@ Base URL：`/api/v1`（页面为 `/`、`/submit`、`/dashboard`、`/docs`）。
 | `role` | 用途角色：`training_data` / `base_data` / `benchmark` / `finetune_data` 等 |
 | `min_citations` | 最小被引数 |
 
-列表项包含 `role`、`usage`、`keywords`、`comments`、`comments_count`、`url`。
+列表项包含 `role`、`usage`、`keywords`、`comments`、`comments_count`、`url`，以及：
+
+```json
+{
+  "affiliations": [
+    {"name": "Tsinghua University", "country_code": "CN",
+     "country_name": "中国", "method": "llm"},
+    {"name": "Stanford University", "country_code": "US",
+     "country_name": "美国", "method": "llm"}
+  ],
+  "country_codes": ["CN", "US"]
+}
+```
+
+- `affiliations`：每个单位独立一条，`country_code` 为 ISO 3166-1 alpha-2；无法识别为 `ZZ`。
+- `country_codes`：该论文涉及的国家/地区去重列表（按单位出现顺序）。
+- `method`：`manual` / `llm` / `heuristic` / `unknown`。
 
 ### GET /api/v1/papers/{id}
 
-单篇详情：元数据 + 全文分析（role / usage / keywords / comments / md_path / analyzed_at / model）。
+单篇详情：元数据 + 全文分析（role / usage / keywords / comments / md_path / analyzed_at / model），以及同上结构的 `affiliations` / `country_codes`。
+
+**自动单位分析**：每轮采集后，`paper_affiliations` 收集器会对还没有单位记录的新论文：
+
+1. 优先读取 `paper.insights` 已缓存的 MinerU markdown；
+2. 否则抓取 arXiv HTML 首页；
+3. 用大模型抽取作者单位（`insights.llm_api_key`）；
+4. 用大模型为每个单位标注 ISO 国家/地区代码；失败时用本地关键词规则兜底；
+5. 写入 `paper_affiliations`，每个单位独立一行。
+
+可在 `paper.affiliations` 中配置：
+
+```yaml
+affiliations:
+  enabled: true
+  use_ai: true
+  max_papers_per_run: 10
+```
+
+没有全文或没有单位的论文会保留为待处理状态，下轮重试。
 
 ### GET /api/v1/papers/stats
 

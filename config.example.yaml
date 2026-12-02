@@ -76,6 +76,12 @@ sources:
       llm_model: "deepseek-v4-flash"
       cache_dir: "data/mineru" # markdown 缓存，避免重复调用 MinerU
       max_papers_per_run: 5    # 每轮最多分析几篇新论文
+    # 可选：自动提取论文单位并标注国家/地区代码（ISO 3166-1 alpha-2）
+    # 优先使用上面 insights 的 markdown 缓存/大模型 key；没有全文时抓 arXiv HTML
+    affiliations:
+      enabled: true
+      use_ai: true             # 有 insights.llm_api_key 时用大模型抽取/分类
+      max_papers_per_run: 10   # 每轮最多分析几篇新论文
   github:
     enabled: true
     repo: ""             # owner/name，如 FlagOpen/RoboCOIN

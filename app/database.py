@@ -74,6 +74,18 @@ CREATE TABLE IF NOT EXISTS paper_insights (
 );
 CREATE INDEX IF NOT EXISTS idx_paper_insights_role ON paper_insights(role);
 
+-- 论文单位与国家/地区代码：每个单位独立一条，country_code 用 ISO 3166-1 alpha-2
+CREATE TABLE IF NOT EXISTS paper_affiliations (
+    s2_id TEXT NOT NULL,
+    affiliation TEXT NOT NULL,
+    country_code TEXT NOT NULL DEFAULT 'ZZ',
+    method TEXT NOT NULL DEFAULT 'unknown',
+    analyzed_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+    PRIMARY KEY (s2_id, affiliation)
+);
+CREATE INDEX IF NOT EXISTS idx_paper_affiliations_country
+    ON paper_affiliations(country_code);
+
 -- 每日论文快照：种子论文被引 / 引用论文数 / 引用论文总被引
 CREATE TABLE IF NOT EXISTS paper_snapshots (
     date TEXT PRIMARY KEY,

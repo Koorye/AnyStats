@@ -164,6 +164,12 @@ class Settings:
             "cache_dir": str(insights.get("cache_dir") or "data/mineru"),
             "max_papers_per_run": int(insights.get("max_papers_per_run") or 5),
         }
+        affiliations = copy.deepcopy(paper.get("affiliations") or {})
+        paper["affiliations"] = {
+            "enabled": _as_bool(affiliations.get("enabled"), True),
+            "use_ai": _as_bool(affiliations.get("use_ai"), True),
+            "max_papers_per_run": int(affiliations.get("max_papers_per_run") or 10),
+        }
         github.update(
             enabled=_as_bool(github.get("enabled"), True),
             repo=str(github.get("repo") or "").strip(),

@@ -1,4 +1,5 @@
 from app import config
+from app.collectors import paper_affiliations
 from app.crud import downloads, github, papers
 from app.database import connect
 
@@ -237,6 +238,38 @@ def test_download_timeseries_contract(client):
     assert cors.headers.get("access-control-allow-origin") in {
         "*", "https://koorye.github.io",
     }
+
+
+def test_paper_affiliations_in_api(client):
+    conn = connect()
+    papers.upsert_paper(conn, {
+        "s2_id": "p-aff", "title": "Affiliation Paper", "authors": ["A"],
+        "year": 2026, "venue": "ICRA", "citation_count": 3, "arxiv_id": "2601.88888",
+    })
+    papers.replace_affiliations(conn, "p-aff", [
+        {"name": "Tsinghua University", "country_code": "CN", "method": "manual"},
+        {"name": "Stanford University", "country_code": "US", "method": "manual"},
+        {"name": "The University of Hong Kong", "country_code": "HK", "method": "manual"},
+        {"name": "Massachusetts Institute of Technology", "country_code": "US", "method": "manual"},
+    ])
+
+    listing = client.get("/api/v1/papers?q=Affiliation").json()["data"]
+    assert listing["total"] == 1
+    item = listing["items"][0]
+    assert len(item["affiliations"]) == 4
+    assert item["country_codes"] == ["CN", "US", "HK"]
+    assert item["affiliations"][0] == {
+        "name": "Tsinghua University", "country_code": "CN",
+        "country_name": "中国", "method": "manual",
+    }
+
+    detail = client.get(f"/api/v1/papers/{item['id']}").json()["data"]
+    assert detail["country_codes"] == ["CN", "US", "HK"]
+
+    assert paper_affiliations.classify_heuristic("HKUST (GZ)") == "CN"
+    assert paper_affiliations.classify_heuristic("The University of Hong Kong") == "HK"
+    assert paper_affiliations.classify_heuristic("Stanford University") == "US"
+    assert paper_affiliations.classify_heuristic("Some Unknown Lab") == "ZZ"
 
 
 def test_map_country_and_org_tree(client):

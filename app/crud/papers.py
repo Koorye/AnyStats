@@ -6,6 +6,8 @@ from datetime import datetime, timezone
 from sqlite3 import Connection
 from typing import Optional
 
+from ..countries import COUNTRY_NAMES
+
 
 def now_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -87,6 +89,89 @@ def get_meta(conn: Connection, key: str, default=None):
         return default
 
 
+def replace_affiliations(
+    conn: Connection,
+    s2_id: str,
+    items: list[dict],
+    *,
+    analyzed_at: Optional[str] = None,
+) -> None:
+    """覆盖写入一篇论文的单位与国家代码。
+
+    items: [{"name": str, "country_code": "CN", "method": "llm"|"heuristic"|...}, ...]
+    """
+    stamp = analyzed_at or now_iso()
+    conn.execute("DELETE FROM paper_affiliations WHERE s2_id = ?", (s2_id,))
+    conn.executemany(
+        """INSERT OR REPLACE INTO paper_affiliations
+               (s2_id, affiliation, country_code, method, analyzed_at)
+           VALUES (?, ?, ?, ?, ?)""",
+        [
+            (
+                s2_id,
+                str(item["name"]).strip(),
+                str(item.get("country_code") or "ZZ").upper(),
+                str(item.get("method") or "unknown"),
+                stamp,
+            )
+            for item in items
+            if str(item.get("name") or "").strip()
+        ],
+    )
+    conn.commit()
+
+
+def get_affiliations(conn: Connection, s2_ids: list[str]) -> dict[str, list[dict]]:
+    """批量取论文单位：{s2_id: [{name, country_code, country_name, method}]}。"""
+    ids = [s2_id for s2_id in dict.fromkeys(s2_ids) if s2_id]
+    if not ids:
+        return {}
+    placeholders = ",".join("?" for _ in ids)
+    rows = conn.execute(
+        f"""SELECT s2_id, affiliation, country_code, method
+            FROM paper_affiliations
+            WHERE s2_id IN ({placeholders})
+            ORDER BY rowid""",
+        ids,
+    ).fetchall()
+    result: dict[str, list[dict]] = {}
+    for row in rows:
+        code = (row["country_code"] or "ZZ").upper()
+        result.setdefault(row["s2_id"], []).append(
+            {
+                "name": row["affiliation"],
+                "country_code": code,
+                "country_name": COUNTRY_NAMES.get(code, "未知"),
+                "method": row["method"],
+            }
+        )
+    return result
+
+
+def _attach_affiliations(conn: Connection, items: list[dict]) -> None:
+    mapping = get_affiliations(conn, [item.get("s2_id") for item in items])
+    for item in items:
+        affiliations = mapping.get(item.get("s2_id") or "", [])
+        item["affiliations"] = affiliations
+        item["country_codes"] = list(dict.fromkeys(
+            aff["country_code"] for aff in affiliations
+        ))
+
+
+def papers_missing_affiliations(conn: Connection, *, limit: int = 20) -> list[dict]:
+    """还没有单位记录的论文（用于自动分析重试）。"""
+    rows = conn.execute(
+        """SELECT p.* FROM papers p
+           LEFT JOIN paper_affiliations a ON a.s2_id = p.s2_id
+           WHERE a.s2_id IS NULL AND p.arxiv_id IS NOT NULL AND p.arxiv_id != ''
+           GROUP BY p.s2_id
+           ORDER BY COALESCE(p.year, 0) DESC, p.id DESC
+           LIMIT ?""",
+        (limit,),
+    ).fetchall()
+    return [dict(row) for row in rows]
+
+
 def list_papers(
     conn: Connection,
     *,
@@ -133,6 +218,7 @@ def list_papers(
         item["comments_count"] = len(comments)
         item["url"] = _paper_url(item)
         items.append(item)
+    _attach_affiliations(conn, items)
     return items, total
 
 
@@ -163,6 +249,7 @@ def get_paper(conn: Connection, paper_id: int) -> Optional[dict]:
     item["comments"] = json.loads(item.pop("comments_json") or "[]")
     item["fields"] = json.loads(item.pop("fields_json") or "{}")
     item["url"] = _paper_url(item)
+    _attach_affiliations(conn, [item])
     return item
 
 
