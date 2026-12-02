@@ -8,6 +8,29 @@ from typing import Optional
 
 from ..countries import COUNTRY_NAMES
 
+ROLE_LABELS = {
+    "training_data": "训练集",
+    "base_data": "基础数据 / 二次构建",
+    "finetune_data": "微调数据",
+    "benchmark": "评测基准",
+    "comparison_baseline": "对比基线",
+    "related_work": "相关工作",
+    "concept_reference": "概念参考",
+    "extension": "直接扩展",
+    "other": "其他",
+}
+ROLE_LABELS_EN = {
+    "training_data": "Training data",
+    "base_data": "Base data / derived corpus",
+    "finetune_data": "Fine-tuning data",
+    "benchmark": "Benchmark",
+    "comparison_baseline": "Comparison baseline",
+    "related_work": "Related work",
+    "concept_reference": "Concept reference",
+    "extension": "Extension",
+    "other": "Other",
+}
+
 
 def now_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -156,6 +179,10 @@ def _attach_affiliations(conn: Connection, items: list[dict]) -> None:
         item["country_codes"] = list(dict.fromkeys(
             aff["country_code"] for aff in affiliations
         ))
+        item["countries"] = [
+            {"code": code, "name": COUNTRY_NAMES.get(code, "未知")}
+            for code in item["country_codes"]
+        ]
 
 
 def papers_missing_affiliations(conn: Connection, *, limit: int = 20) -> list[dict]:
@@ -181,6 +208,8 @@ def list_papers(
     q: Optional[str] = None,
     role: Optional[str] = None,
     min_citations: Optional[int] = None,
+    country_code: Optional[str] = None,
+    has_insight: Optional[bool] = None,
 ):
     where, params = [], []
     if year:
@@ -196,13 +225,25 @@ def list_papers(
     if min_citations is not None:
         where.append("p.citation_count >= ?")
         params.append(min_citations)
+    if country_code:
+        where.append(
+            "EXISTS (SELECT 1 FROM paper_affiliations pa "
+            "WHERE pa.s2_id = p.s2_id AND pa.country_code = ?)"
+        )
+        params.append(country_code.upper())
+    if has_insight is True:
+        where.append("i.s2_id IS NOT NULL")
+    elif has_insight is False:
+        where.append("i.s2_id IS NULL")
     clause = (" WHERE " + " AND ".join(where)) if where else ""
     base = " FROM papers p LEFT JOIN paper_insights i ON i.s2_id = p.s2_id"
     total = conn.execute(f"SELECT COUNT(*) {base}{clause}", params).fetchone()[0]
     rows = conn.execute(
         f"""SELECT p.id, p.s2_id, p.arxiv_id, p.doi, p.title, p.authors_json, p.year,
-                   p.publication_date, p.venue, p.citation_count,
-                   i.role, i.usage, i.keywords_json, i.comments_json
+                   p.publication_date, p.venue, p.citation_count, p.abstract,
+                   p.fields_json, p.first_seen_at, p.updated_at,
+                   i.role, i.usage, i.keywords_json, i.comments_json,
+                   i.md_path, i.analyzed_at, i.model
             {base}{clause}
             ORDER BY COALESCE(p.year, 0) DESC, p.citation_count DESC, p.id DESC
             LIMIT ? OFFSET ?""",
@@ -213,11 +254,9 @@ def list_papers(
         item = dict(row)
         item["authors"] = json.loads(item.pop("authors_json") or "[]")
         item["keywords"] = json.loads(item.pop("keywords_json") or "[]")
-        comments = json.loads(item.pop("comments_json") or "[]")
-        item["comments"] = comments
-        item["comments_count"] = len(comments)
-        item["url"] = _paper_url(item)
-        items.append(item)
+        item["comments"] = json.loads(item.pop("comments_json") or "[]")
+        item["fields"] = json.loads(item.pop("fields_json") or "{}")
+        items.append(_enrich_paper_item(item))
     _attach_affiliations(conn, items)
     return items, total
 
@@ -230,6 +269,42 @@ def _paper_url(item: dict) -> Optional[str]:
     if item.get("s2_id"):
         return f"https://api.semanticscholar.org/paper/{item['s2_id']}"
     return None
+
+
+def _paper_urls(item: dict) -> dict:
+    urls = {}
+    if item.get("arxiv_id"):
+        urls["arxiv"] = f"https://arxiv.org/abs/{item['arxiv_id']}"
+        urls["pdf"] = f"https://arxiv.org/pdf/{item['arxiv_id']}"
+    if item.get("doi"):
+        urls["doi"] = f"https://doi.org/{item['doi']}"
+    if item.get("s2_id"):
+        urls["semantic_scholar"] = f"https://api.semanticscholar.org/paper/{item['s2_id']}"
+    return urls
+
+
+def _enrich_paper_item(item: dict) -> dict:
+    """补齐情感统计、用途标签、链接集合等派生字段。"""
+    comments = item.get("comments") or []
+    sentiments = {"positive": 0, "neutral": 0, "negative": 0}
+    normalized = []
+    for comment in comments:
+        if not isinstance(comment, dict):
+            continue
+        sentiment = comment.get("sentiment")
+        if sentiment not in sentiments:
+            sentiment = "neutral"
+        sentiments[sentiment] += 1
+        normalized.append({**comment, "sentiment": sentiment})
+    item["comments"] = normalized
+    item["comments_count"] = len(normalized)
+    item["sentiment_counts"] = sentiments
+    item["role_label"] = ROLE_LABELS.get(item.get("role"), item.get("role"))
+    item["role_label_en"] = ROLE_LABELS_EN.get(item.get("role"), item.get("role"))
+    item["has_insight"] = bool(item.get("analyzed_at") or item.get("role") or item.get("usage"))
+    item["urls"] = _paper_urls(item)
+    item["url"] = _paper_url(item)
+    return item
 
 
 def get_paper(conn: Connection, paper_id: int) -> Optional[dict]:
@@ -248,7 +323,7 @@ def get_paper(conn: Connection, paper_id: int) -> Optional[dict]:
     item["keywords"] = json.loads(item.pop("keywords_json") or "[]")
     item["comments"] = json.loads(item.pop("comments_json") or "[]")
     item["fields"] = json.loads(item.pop("fields_json") or "{}")
-    item["url"] = _paper_url(item)
+    _enrich_paper_item(item)
     _attach_affiliations(conn, [item])
     return item
 
@@ -329,6 +404,54 @@ def insights_summary(conn: Connection, *, limit: int = 300) -> dict:
         "usages": usages[:limit],
         "comments": comments[:limit],
         "sentiments": dict(sentiments),
+    }
+
+
+def paper_roles(conn: Connection) -> dict:
+    """按用途角色统计论文数。"""
+    rows = conn.execute(
+        "SELECT role, COUNT(*) AS papers FROM paper_insights GROUP BY role "
+        "ORDER BY papers DESC, role"
+    ).fetchall()
+    return {
+        "total": sum(row["papers"] for row in rows),
+        "items": [
+            {
+                "role": row["role"],
+                "role_label": ROLE_LABELS.get(row["role"], row["role"]),
+                "role_label_en": ROLE_LABELS_EN.get(row["role"], row["role"]),
+                "papers": row["papers"],
+            }
+            for row in rows
+        ],
+    }
+
+
+def paper_countries(conn: Connection) -> dict:
+    """论文单位国家/地区分布：论文参与数、单位出现次数、去重单位数。"""
+    rows = conn.execute(
+        """SELECT country_code,
+                  COUNT(DISTINCT s2_id) AS papers,
+                  COUNT(*) AS unit_mentions,
+                  COUNT(DISTINCT affiliation) AS unique_units
+           FROM paper_affiliations
+           GROUP BY country_code
+           ORDER BY papers DESC, unit_mentions DESC, country_code"""
+    ).fetchall()
+    return {
+        "papers_with_affiliations": conn.execute(
+            "SELECT COUNT(DISTINCT s2_id) FROM paper_affiliations"
+        ).fetchone()[0],
+        "items": [
+            {
+                "country_code": row["country_code"],
+                "country_name": COUNTRY_NAMES.get(row["country_code"], "未知"),
+                "papers": row["papers"],
+                "unit_mentions": row["unit_mentions"],
+                "unique_units": row["unique_units"],
+            }
+            for row in rows
+        ],
     }
 
 

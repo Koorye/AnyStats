@@ -320,8 +320,11 @@ sources:
 
 | 方法 | 路径 | 鉴权 | 说明 |
 |---|---|---|---|
-| GET | `/api/v1/papers` | 公开 | 引用论文列表（year/q/role/min_citations） |
-| GET | `/api/v1/papers/{id}` | 公开 | 论文详情 + 全文分析 |
+| GET | `/api/v1/papers` | 公开 | 引用论文列表（完整字段 + 单位国家代码） |
+| GET | `/api/v1/papers/roles` | 公开 | 用途分类分布 |
+| GET | `/api/v1/papers/countries` | 公开 | 单位国家/地区分布 |
+| GET | `/api/v1/papers/export` | 公开 | 导出全部论文（JSON/CSV） |
+| GET | `/api/v1/papers/{id}` | 公开 | 论文详情 + 全文分析 + 单位国家代码 |
 | GET | `/api/v1/papers/stats` | 公开 | 引用统计（年份/期刊/Top 被引/快照） |
 | GET | `/api/v1/papers/insights` | 公开 | 数据用途 / 他人评价 / 关键词 |
 | GET | `/api/v1/papers/snapshots` | 公开 | 种子论文每日引用快照 |

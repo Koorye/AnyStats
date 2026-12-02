@@ -280,8 +280,17 @@ Base URL：`/api/v1`（页面为 `/`、`/submit`、`/dashboard`、`/docs`）。
 | `q` | 标题/作者/期刊关键词 |
 | `role` | 用途角色：`training_data` / `base_data` / `benchmark` / `finetune_data` 等 |
 | `min_citations` | 最小被引数 |
+| `country_code` | 按单位国家/地区代码过滤，如 `CN` / `HK` / `US` |
+| `has_insight` | 是否已有全文分析结果 |
 
-列表项包含 `role`、`usage`、`keywords`、`comments`、`comments_count`、`url`，以及：
+列表项是完整的论文对象，包含：
+
+- 基础元数据：`id`、`s2_id`、`arxiv_id`、`doi`、`title`、`authors`、`year`、`publication_date`、`venue`、`citation_count`、`abstract`、`fields`、`first_seen_at`、`updated_at`
+- 用途分析：`role`、`role_label`、`role_label_en`、`usage`、`has_insight`
+- 关键词与评价：`keywords`、`comments`、`comments_count`、`sentiment_counts`
+- 全文分析元数据：`md_path`、`analyzed_at`、`model`
+- 单位与国家/地区：`affiliations`、`country_codes`、`countries`
+- 链接：`url`、`urls`（arxiv / pdf / doi / semantic_scholar）
 
 ```json
 {
@@ -291,7 +300,9 @@ Base URL：`/api/v1`（页面为 `/`、`/submit`、`/dashboard`、`/docs`）。
     {"name": "Stanford University", "country_code": "US",
      "country_name": "美国", "method": "llm"}
   ],
-  "country_codes": ["CN", "US"]
+  "country_codes": ["CN", "US"],
+  "countries": [{"code": "CN", "name": "中国"}, {"code": "US", "name": "美国"}],
+  "sentiment_counts": {"positive": 2, "neutral": 0, "negative": 1}
 }
 ```
 
@@ -299,9 +310,48 @@ Base URL：`/api/v1`（页面为 `/`、`/submit`、`/dashboard`、`/docs`）。
 - `country_codes`：该论文涉及的国家/地区去重列表（按单位出现顺序）。
 - `method`：`manual` / `llm` / `heuristic` / `unknown`。
 
+### GET /api/v1/papers/roles
+
+公开；用途分类分布：
+
+```json
+{
+  "total": 136,
+  "items": [
+    {"role": "training_data", "role_label": "训练集",
+     "role_label_en": "Training data", "papers": 66}
+  ]
+}
+```
+
+### GET /api/v1/papers/countries
+
+公开；基于 `paper_affiliations` 的国家/地区分布：
+
+```json
+{
+  "papers_with_affiliations": 135,
+  "items": [
+    {"country_code": "CN", "country_name": "中国",
+     "papers": 121, "unit_mentions": 348, "unique_units": 174}
+  ]
+}
+```
+
+- `papers`：至少有一个该国单位的论文数
+- `unit_mentions`：单位出现次数（每篇每个单位计 1 次）
+- `unique_units`：不同单位字符串数
+
+### GET /api/v1/papers/export
+
+公开；导出全部论文，`format=json|csv`，支持 `year` / `role` / `min_citations` / `country_code` 过滤。
+
+- `json`：`{"items": [...], "total": N}`，字段与列表一致
+- `csv`：UTF-8 BOM，含摘要、用途、关键词、评价、单位国家代码等全部字段
+
 ### GET /api/v1/papers/{id}
 
-单篇详情：元数据 + 全文分析（role / usage / keywords / comments / md_path / analyzed_at / model），以及同上结构的 `affiliations` / `country_codes`。
+单篇详情：与列表项相同的完整字段，包含摘要、用途、关键词、评价、单位国家代码和全文分析元数据。
 
 **自动单位分析**：每轮采集后，`paper_affiliations` 收集器会对还没有单位记录的新论文：
 

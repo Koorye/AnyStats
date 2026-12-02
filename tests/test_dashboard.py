@@ -128,6 +128,7 @@ def test_unified_papers_endpoints(client, monkeypatch):
     papers.upsert_paper(conn, {
         "s2_id": "p-unified", "title": "Unified Paper", "authors": ["A"],
         "year": 2026, "venue": "CoRL", "citation_count": 9, "arxiv_id": "2601.99999",
+        "abstract": "A unified abstract.", "fields": {"fos": ["Robotics"]},
     })
     conn.execute(
         """INSERT INTO paper_insights
@@ -150,6 +151,12 @@ def test_unified_papers_endpoints(client, monkeypatch):
 
     detail = client.get(f"/api/v1/papers/{paper_id}").json()["data"]
     assert detail["title"] == "Unified Paper"
+    assert detail["abstract"] == "A unified abstract."
+    assert detail["fields"]["fos"] == ["Robotics"]
+    assert detail["role_label"] == "训练集"
+    assert detail["sentiment_counts"] == {"positive": 1, "neutral": 0, "negative": 0}
+    assert detail["has_insight"] is True
+    assert detail["urls"]["arxiv"] == "https://arxiv.org/abs/2601.99999"
     assert detail["comments"][0]["sentiment"] == "positive"
     assert detail["keywords"] == ["vla"]
 
@@ -270,6 +277,59 @@ def test_paper_affiliations_in_api(client):
     assert paper_affiliations.classify_heuristic("The University of Hong Kong") == "HK"
     assert paper_affiliations.classify_heuristic("Stanford University") == "US"
     assert paper_affiliations.classify_heuristic("Some Unknown Lab") == "ZZ"
+
+
+def test_paper_roles_countries_export(client):
+    conn = connect()
+    papers.upsert_paper(conn, {
+        "s2_id": "p-agg", "title": "Aggregate Paper", "authors": ["A", "B"],
+        "year": 2026, "venue": "ICRA", "citation_count": 12, "arxiv_id": "2601.77777",
+        "abstract": "Abstract for aggregate paper.", "fields": {"fos": ["Robotics"]},
+    })
+    conn.execute(
+        """INSERT INTO paper_insights
+               (s2_id, arxiv_id, role, usage, keywords_json, comments_json,
+                analyzed_at, model)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+        ("p-agg", "2601.77777", "base_data", "二次构建训练数据",
+         '["robot data"]',
+         '[{"text":"useful","sentiment":"positive"},{"text":"limited","sentiment":"negative"}]',
+         "2026-01-01T00:00:00Z", "test"),
+    )
+    conn.commit()
+    papers.replace_affiliations(conn, "p-agg", [
+        {"name": "Tsinghua University", "country_code": "CN", "method": "manual"},
+        {"name": "Stanford University", "country_code": "US", "method": "manual"},
+        {"name": "The University of Hong Kong", "country_code": "HK", "method": "manual"},
+    ])
+
+    roles = client.get("/api/v1/papers/roles").json()["data"]
+    assert roles["items"] == [{
+        "role": "base_data", "role_label": "基础数据 / 二次构建",
+        "role_label_en": "Base data / derived corpus", "papers": 1,
+    }]
+
+    countries = client.get("/api/v1/papers/countries").json()["data"]
+    by_code = {item["country_code"]: item for item in countries["items"]}
+    assert by_code["CN"]["papers"] == 1
+    assert by_code["CN"]["unit_mentions"] == 1
+    assert by_code["US"]["unit_mentions"] == 1
+    assert countries["papers_with_affiliations"] == 1
+
+    assert client.get("/api/v1/papers?country_code=US").json()["data"]["total"] == 1
+    assert client.get("/api/v1/papers?has_insight=true").json()["data"]["total"] == 1
+    assert client.get("/api/v1/papers?has_insight=false").json()["data"]["total"] == 0
+
+    export = client.get("/api/v1/papers/export?format=csv")
+    assert export.status_code == 200
+    assert export.content.startswith(b"\xef\xbb\xbf")
+    text = export.content.decode("utf-8-sig")
+    assert "Aggregate Paper" in text
+    assert "Tsinghua University=CN" in text
+
+    exported = client.get("/api/v1/papers/export?format=json").json()["data"]
+    assert exported["total"] == 1
+    assert exported["items"][0]["sentiment_counts"]["negative"] == 1
 
 
 def test_map_country_and_org_tree(client):

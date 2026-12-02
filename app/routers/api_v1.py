@@ -12,6 +12,7 @@ URL 约定：
 
 import csv
 import io
+import json
 from datetime import date, datetime
 from sqlite3 import Connection
 from zoneinfo import ZoneInfo
@@ -427,9 +428,11 @@ def papers_list(
     q: str | None = Query(default=None, description="标题/作者/期刊关键词"),
     role: str | None = Query(default=None, description="用途角色过滤"),
     min_citations: int | None = Query(default=None, ge=0),
+    country_code: str | None = Query(default=None, description="按单位国家/地区代码过滤，如 CN/HK/US"),
+    has_insight: bool | None = Query(default=None, description="是否有全文分析结果"),
     conn: Connection = Depends(get_db),
 ):
-    """公开：引用论文列表（含用途角色、使用方式和评价数）。"""
+    """公开：引用论文列表（含用途分析、单位国家代码、情感统计等完整字段）。"""
     items, total = crud.papers.list_papers(
         conn,
         page=page,
@@ -438,6 +441,8 @@ def papers_list(
         q=q,
         role=role,
         min_citations=min_citations,
+        country_code=country_code,
+        has_insight=has_insight,
     )
     return ok({"items": items, "total": total, "page": page, "page_size": page_size})
 
@@ -460,6 +465,89 @@ def papers_insights(conn: Connection = Depends(get_db)):
 def papers_snapshots(conn: Connection = Depends(get_db)):
     """公开：种子论文每日引用快照与种子论文元信息。"""
     return ok(crud.papers.list_snapshots(conn))
+
+
+@router.get("/papers/roles", tags=["papers"])
+def papers_roles(conn: Connection = Depends(get_db)):
+    """公开：论文用途分类分布（训练集/基础数据/评测基准/微调等）。"""
+    data = cached(
+        _cache_key("papers.roles"),
+        CACHE_TTL,
+        lambda: crud.papers.paper_roles(conn),
+    )
+    return ok(data)
+
+
+@router.get("/papers/countries", tags=["papers"])
+def papers_countries(conn: Connection = Depends(get_db)):
+    """公开：论文单位国家/地区分布（论文参与数 + 单位出现次数）。"""
+    data = cached(
+        _cache_key("papers.countries"),
+        CACHE_TTL,
+        lambda: crud.papers.paper_countries(conn),
+    )
+    return ok(data)
+
+
+@router.get("/papers/export", tags=["papers"])
+def papers_export(
+    format: str = Query(default="json", pattern="^(json|csv)$"),
+    year: int | None = None,
+    role: str | None = None,
+    min_citations: int | None = Query(default=None, ge=0),
+    country_code: str | None = None,
+    conn: Connection = Depends(get_db),
+):
+    """公开：导出全部论文（含用途分析、单位国家代码、评价/关键词）。
+
+    CSV 适合直接给表格/BI；JSON 返回与列表项一致的完整结构。
+    """
+    items, total = crud.papers.list_papers(
+        conn,
+        page=1,
+        page_size=10000,
+        year=year,
+        role=role,
+        min_citations=min_citations,
+        country_code=country_code,
+    )
+    if format == "json":
+        return ok({"items": items, "total": total})
+
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow([
+        "id", "s2_id", "arxiv_id", "doi", "title", "authors", "year",
+        "publication_date", "venue", "citation_count", "abstract",
+        "role", "role_label", "usage", "keywords", "comments",
+        "sentiment_positive", "sentiment_neutral", "sentiment_negative",
+        "affiliations", "country_codes", "url", "analyzed_at", "model",
+        "first_seen_at", "updated_at",
+    ])
+    for item in items:
+        sentiments = item.get("sentiment_counts") or {}
+        writer.writerow([
+            item.get("id"), item.get("s2_id"), item.get("arxiv_id"), item.get("doi"),
+            item.get("title"), "; ".join(item.get("authors") or []), item.get("year"),
+            item.get("publication_date"), item.get("venue"), item.get("citation_count"),
+            item.get("abstract"), item.get("role"), item.get("role_label"),
+            item.get("usage"), "; ".join(item.get("keywords") or []),
+            json.dumps(item.get("comments") or [], ensure_ascii=False),
+            sentiments.get("positive", 0), sentiments.get("neutral", 0),
+            sentiments.get("negative", 0),
+            "; ".join(
+                f"{aff['name']}={aff['country_code']}"
+                for aff in (item.get("affiliations") or [])
+            ),
+            ";".join(item.get("country_codes") or []),
+            item.get("url"), item.get("analyzed_at"), item.get("model"),
+            item.get("first_seen_at"), item.get("updated_at"),
+        ])
+    return Response(
+        content="\ufeff" + buffer.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="papers.csv"'},
+    )
 
 
 @router.get("/papers/{paper_id}", tags=["papers"])
